@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import Groq from 'groq-sdk';
 import './mystyle.css'; // ✅ External CSS import
 
+console.log("API Key:", process.env.REACT_APP_GROQ_API_KEY); // ✅ Debugging line
 const groq = new Groq({
   apiKey: process.env.REACT_APP_GROQ_API_KEY,
   dangerouslyAllowBrowser: true
@@ -66,7 +67,7 @@ async function generateContentWithCaching(segmentName, offer, tone, type, attemp
 
   try {
     const response = await groq.chat.completions.create({
-      model: "llama3-8b-8192",
+      model: "llama-3.3-70b-versatile",
       messages: [{ role: "user", content: prompt }],
       max_tokens: 600
     });
