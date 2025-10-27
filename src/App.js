@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import Login from "./Login";
-import AICopywritingTool7 from "./AICopywritingTool7";
+import AICopywritingTool8 from "./AICopywritingTool8";
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -27,7 +27,7 @@ export default function App() {
           path="/"
           element={
             isAuthenticated ? (
-              <AICopywritingTool7 setIsAuthenticated={setIsAuthenticated} />
+              <AICopywritingTool8 setIsAuthenticated={setIsAuthenticated} />
             ) : (
               <Navigate to="/login" />
             )
