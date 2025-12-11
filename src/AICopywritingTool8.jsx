@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import Groq from 'groq-sdk';
 import './mystyle.css'; // ✅ External CSS import
+import { addToHistory } from './utils/history';
+
 
 console.log("API Key:", process.env.REACT_APP_GROQ_API_KEY); // ✅ Debugging line
 const groq = new Groq({
@@ -15,12 +17,35 @@ const TONE_OPTIONS = [
   "Inspirational", "Funny", "Urgent", "Luxury", "Playful", "Technical"
 ];
 
+// Tone compatibility rules for segments (expand anytime)
+const TONE_RESTRICTIONS = {
+  "Retired Couples": ["Professional", "Technical", "Urgent", "Funny"],
+  "Students": ["Professional", "Luxury"],
+  "Doctors": ["Funny"],
+  "Teenagers": ["Professional", "Technical"],
+  "Parents with Kids": ["Technical"],
+  "High-Net-Worth Individuals": ["Funny", "Casual"],
+  "Budget Shoppers": ["Luxury"],
+  "Business Executives": ["Funny", "Playful"],
+};
+
+const TONE_RECOMMENDATIONS = {
+  "Retired Couples": ["Friendly", "Inspirational", "Casual", "Luxury"],
+  "Students": ["Playful", "Casual", "Friendly"],
+  "Doctors": ["Professional", "Technical"],
+  "Teenagers": ["Funny", "Playful", "Casual"],
+  "Parents with Kids": ["Friendly", "Persuasive"],
+  "High-Net-Worth Individuals": ["Luxury", "Professional"],
+  "Budget Shoppers": ["Urgent", "Persuasive"],
+  "Business Executives": ["Professional", "Technical"],
+};
+
+
 const copyToClipboard = (content) => {
   content = content.replace(/AI Output/g, '').replace(/SMS Content/g, '').trim();
-  navigator.clipboard.writeText(content).then(() => {
-    alert('Content copied to clipboard!');
-  });
+  navigator.clipboard.writeText(content);
 };
+
 
 const downloadPreview = (segmentName, preview, type) => {
   const content = `${preview.body}`;
@@ -69,19 +94,38 @@ function getFallbackTemplate(offer, tone, type, segmentName) {
         begin_output_rule = `Begin immediately with SMS content.`;
     }
 
-    const prompt = `You are an expert marketing copywriter for a ${vertical} brand.
-    Write a highly persuasive ${type} in a "${tone}" tone.
+    const prompt = `
+You are a world-class direct-response marketing copywriter who writes
+punchy, high-performing ${type} messages for a ${vertical} brand.
 
-    Follow these rules:
-    - ${begin_output_rule}
-    - No meta explanations or notes.
-    - Don't repeat the offer text exactly; instead, reimagine it to sound unique and emotionally compelling.
-    - Highlight the value proposition of: "${offer}" but make it feel fresh, catchy, and impactful.
-    - End with a clear and motivating call-to-action.
-    - Tailor the message to resonate with this segment: "${segmentName}".
+Your job is to produce content that a real human customer would find:
+- Engaging within 1–2 seconds
+- Emotionally compelling
+- Clear, simple, and benefit-driven
+- NOT long, boring, repetitive, or robotic
 
-    ${formatInstructions}
-    `;
+STRICT RULES FOR ALL OUTPUT:
+1. You MUST INCLUDE the offer: "${offer}". Rephrase it differently but it must appear clearly.
+2. Keep the content short:
+   - Email subject: max 7–9 words.
+   - Email body: 4–5 short paragraphs, max 210 words.
+   - SMS: max 25–28 words.
+3. The tone should match exactly this tone: "${tone}" 
+   BUT it must ALWAYS remain customer-friendly, readable, and conversion-oriented.
+4. Avoid sounding like AI. Avoid generic phrases like:
+   "Dear customer", "We are excited to announce", "Unlock the power of"
+5. DO NOT repeat the offer text exactly. Rephrase it in a catchy, emotional, fresh way.
+6. ALWAYS end with a strong, clear CTA.
+7. NEVER include meta explanations, notes, disclaimers, or any text outside the message itself.
+
+FORMAT RULE:
+${type === "Email" ? 'Begin with: "Subject:" then the subject line, then the email body.' : 'Begin directly with the SMS message.'}
+
+Write content tailored for audience segment: "${segmentName}"
+
+Now produce only the final ${type} content:
+`;
+
   try {
     const response = await groq.chat.completions.create({
       model: "llama-3.3-70b-versatile",
@@ -105,11 +149,18 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
     localStorage.removeItem("isAuthenticated");
     setIsAuthenticated(false);
   };
+  
+  const LS_KEYS = {
+    offer: "ai_offer",
+    vertical: "ai_vertical",
+    segments: "ai_segments"
+  };
 
   const [offer, setOffer] = useState('50% off on Friday');
   const [vertical, setVertical] = useState('');
   const [successMessage, setSuccessMessage] = useState("");
   const [previewType, setPreviewType] = useState("Email"); // default
+  const [toastMessage, setToastMessage] = useState("");
   const [segments, setSegments] = useState([
     {
       id: 1, name: 'Segment 1', tone: 'Professional',
@@ -141,8 +192,37 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
   };
 
   const updateSegmentTone = (id, tone) => {
-    setSegments(prev => prev.map(s => s.id === id ? { ...s, tone } : s));
+    setSegments(prev =>
+      prev.map(s => {
+        if (s.id !== id) return s;
+
+        // 🚨 Check tone compatibility
+        // if (!checkToneCompatibility(s.name, tone)) {
+        //   setToastMessage(`⚠️ The tone "${tone}" may not fit well for "${s.name}".`);
+        //   setTimeout(() => setToastMessage(""), 2500);
+        // }
+
+        return { ...s, tone };
+      })
+    );
   };
+
+
+  const checkToneCompatibility = (segmentName, tone) => {
+    const restricted = TONE_RESTRICTIONS[segmentName];
+    if (!restricted) return true; // no rules = always allowed
+
+    return !restricted.includes(tone);
+  };
+
+const getToneColor = (segmentName, tone) => {
+  const restricted = TONE_RESTRICTIONS[segmentName] || [];
+  const recommended = TONE_RECOMMENDATIONS[segmentName] || [];
+
+  if (recommended.includes(tone)) return "green";       // Best choice
+  if (restricted.includes(tone)) return "red";          // Avoid
+  return "yellow";                                      // Neutral
+};
 
   const generateContent = async (segmentId, type) => {
     if (!vertical) {
@@ -206,30 +286,75 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
         );
         if (isDuplicate) return s;
 
-        if (t.previews.length >= 3) {
+        if (t.previews.length >= 8) {
           if (!alertShown) {
-            setSuccessMessage(`⚠️ You can only have up to 3 ${type} previews.`);
+            setSuccessMessage(`⚠️ You can only have up to 8 ${type} previews.`);
             setTimeout(() => setSuccessMessage(""), 3000); // auto hide after 3s
             alertShown = true;
           }
           return s;
         }
 
-        const updated = {
-          ...s,
-          [key]: {
-            ...t,
-            previews: [...t.previews, { headline: t.headline, body: t.body }]
-          }
-        };
-        setSelectedSegment(updated);
-        return updated;
+       const updated = {
+  ...s,
+  [key]: {
+    ...t,
+    previews: [
+      ...t.previews,
+      { 
+        headline: t.headline, 
+        body: t.body,
+        tone: s.tone   // store tone for this preview
+      }
+    ]
+  }
+};
+
+// ✅ Save to history here (DO NOT put inside return)
+addToHistory({
+  segmentId: s.id,
+  segmentName: s.name,
+  tone: s.tone,
+  type,  // "Email" or "SMS"
+  headline: t.headline,
+  body: t.body
+});
+
+setSelectedSegment(updated);
+return updated;
+
       })
     );
   };
 
   return (
     <div>
+      
+      {/* Top-right toast notification */}
+      {toastMessage && (
+        <div
+          style={{
+            position: "fixed",
+            top: "20px",
+            right: "20px",
+            background: "rgba(0, 255, 0, 0.15)",
+            color: "#9dff9d",
+            padding: "0.75rem 1.25rem",
+            borderRadius: "8px",
+            fontSize: "0.9rem",
+            fontWeight: "600",
+            border: "1px solid rgba(0,255,0,0.3)",
+            backdropFilter: "blur(6px)",
+            boxShadow: "0 2px 10px rgba(0,0,0,0.3)",
+            zIndex: 9999,
+            animation: "fadeInOut 2s ease"
+          }}
+        >
+          {toastMessage}
+        </div>
+      )}
+
+
       {/* Floating Background */}
       <div className="bg-effects">
         <div className="floating-orb orb1"></div>
@@ -242,6 +367,14 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
         <h1>AI Powered - Content Creator</h1>
         <p>Create and manage your marketing campaigns with AI-powered content generation</p>
         <button onClick={handleLogout} className="btn-logout">Logout</button>
+        <br></br>
+        <button 
+          className="btn-history"
+          onClick={() => window.location.href = "/history"}
+        >
+          View History
+        </button>
+
       </div>
 
       {/* Success / Error Message */}
@@ -294,9 +427,34 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
             <div key={segment.id} className="segment-item">
               <input type="text" className="segment-name" value={segment.name} 
                 onChange={e => setSegments(prev => prev.map(s => s.id === segment.id ? { ...s, name: e.target.value } : s))} />
-              <select className="segment-type" value={segment.tone} onChange={e => updateSegmentTone(segment.id, e.target.value)}>
-                {TONE_OPTIONS.map(tone => <option key={tone} value={tone}>{tone}</option>)}
-              </select>
+                <select
+                  className="segment-type"
+                  value={segment.tone}
+                  onChange={e => updateSegmentTone(segment.id, e.target.value)}
+                >
+                  {TONE_OPTIONS.map(tone => {
+                    const color = getToneColor(segment.name, tone);
+
+                    return (
+                      <option
+                        key={tone}
+                        value={tone}
+                        style={{
+                          color:
+                            color === "green"
+                              ? "#4caf50"
+                              : color === "red"
+                              ? "#ff5252"
+                              : "#ffca28",
+                          fontWeight: color === "green" ? "600" : "normal"
+                        }}
+                      >
+                        {tone}
+                      </option>
+                    );
+                  })}
+                </select>
+
               <button className="delete-segment" onClick={() => removeSegment(segment.id)}><Trash2 size={16} /></button>
             </div>
           ))}
@@ -315,7 +473,7 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
                 setPreviewType("Email"); // ✅ switch preview mode
                 let limitReached = false;
                 segments.forEach(s => {
-                  if (s.email.previews.length >= 3) {
+                  if (s.email.previews.length >= 8) {
                     limitReached = true;
                   } else {
                     addPreview(s.id, "Email");
@@ -335,7 +493,7 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
                 setPreviewType("SMS"); // ✅ switch preview mode
                 let limitReached = false;
                 segments.forEach(s => {
-                  if (s.sms.previews.length >= 3) {
+                  if (s.sms.previews.length >= 8) {
                     limitReached = true;
                   } else {
                     addPreview(s.id, "SMS");
@@ -388,7 +546,7 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
           {segments.some(s => s[previewType.toLowerCase()].previews.length > 0) ? (
             segments.map(segment => (
               <div key={segment.id} style={{ marginBottom: "1.5rem", textAlign: "left" }}>
-                <h3 className="preview-tone-heading">Tone - ({segment.tone})</h3>
+                {/* <h3 className="preview-tone-heading">Tone - ({segment.tone})</h3> */}
 
                 {segment[previewType.toLowerCase()].previews.map((p, i) => (
                   <div
@@ -399,15 +557,46 @@ const AICopyWritingTool8 = ({ setIsAuthenticated }) => {
                       borderRadius: "12px",
                       marginBottom: "1rem",
                       border: "1px solid rgba(255,255,255,0.1)",
-                      textAlign: "left"
+                      textAlign: "left",
+                      position: "relative"
                     }}
                   >
-                    <strong>{p.headline}</strong>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong>
+                        {p.headline}
+                        {p.tone && (
+                          <span
+                            style={{
+                              fontWeight: 400,
+                              marginLeft: "6px",
+                              fontSize: "0.9rem",
+                              opacity: 0.7
+                            }}
+                          >
+                            ({p.tone})
+                          </span>
+                        )}
+                      </strong>
+
+                      <button
+                        className="btn-copy"
+                        onClick={() => {
+                          copyToClipboard(`${p.headline}\n\n${p.body}`);
+                          setToastMessage("Copied to clipboard!");
+                          setTimeout(() => setToastMessage(""), 2000);
+                        }}
+
+                      >
+                        Copy
+                      </button>
+                    </div>
+
                     <pre style={{ marginTop: "0.5rem", whiteSpace: "pre-wrap" }}>
                       {p.body}
                     </pre>
                   </div>
                 ))}
+
               </div>
             ))
           ) : (
